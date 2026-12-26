@@ -113,11 +113,26 @@ function bust(id) {
       <circle cx="50" cy="139" r="5" fill="#ffb74d"/><circle cx="64" cy="139" r="5" fill="#22808a"/><rect x="72" y="134" width="6" height="10" rx="3" fill="#5b6b82"/>`;
   }
   const b = BODIES[id] ?? BODIES.fox;
-  const outline = b.stroke ? ` stroke="${b.stroke}" stroke-width="2.5"` : "";
-  return `<path d="M12 178 C12 132 32 102 60 102 C88 102 108 132 108 178 Z" fill="${b.fill}"${outline}/>
-    <ellipse cx="60" cy="158" rx="25" ry="34" fill="${b.belly}"/>
-    <path d="M33 112 Q60 132 87 112 L90 122 Q60 144 30 122 Z" fill="${b.neck}"/>
-    <path d="M70 128 l14 20 l-12 3 l-9 -19 Z" fill="${b.neck}"/>`;
+  const shape = "M12 178 C12 132 32 102 60 102 C88 102 108 132 108 178 Z";
+  // Neckwear is clipped to the body so it never pokes out past the shoulders.
+  const clip = `<clipPath id="body-${id}"><path d="${shape}"/></clipPath>`;
+  const body = `<path d="${shape}" fill="${b.fill}"/><ellipse cx="60" cy="158" rx="25" ry="34" fill="${b.belly}"/>`;
+  const outline = b.stroke ? `<path d="${shape}" fill="none" stroke="${b.stroke}" stroke-width="2.5"/>` : "";
+  if (id === "kyra") {
+    // A collar with a name tag, sitting right under the chin.
+    return `${clip}${body}
+    <g clip-path="url(#body-${id})">
+      <path d="M20 110 Q60 131 100 110 L100 118.500 Q60 139.500 20 118.500 Z" fill="${b.neck}" stroke="${b.stroke}" stroke-width="1.6"/>
+    </g>${outline}
+    <circle cx="60" cy="129.500" r="2.200" fill="none" stroke="#B9862B" stroke-width="1.400"/>
+    <circle cx="60" cy="136" r="5" fill="#F4C24F" stroke="${b.stroke}" stroke-width="1.600"/>
+    <circle cx="58.500" cy="134.500" r="1.300" fill="#FCE7A8"/>`;
+  }
+  return `${clip}${body}
+    <g clip-path="url(#body-${id})">
+      <path d="M33 112 Q60 132 87 112 L90 122 Q60 144 30 122 Z" fill="${b.neck}"/>
+      <path d="M70 128 l14 20 l-12 3 l-9 -19 Z" fill="${b.neck}"/>
+    </g>${outline}`;
 }
 
 export const MASCOTS = [
