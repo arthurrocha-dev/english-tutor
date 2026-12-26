@@ -8,9 +8,13 @@ import { Hono } from "hono";
 import { stream } from "hono/streaming";
 import { z } from "zod";
 import {
-  ASSESS_SYSTEM,
   ActivitySchema,
-  NEXT_ACTIVITY_SYSTEM,
+  LANG_CODES,
+  LANGUAGES,
+  assessSystem,
+  nextActivitySystem,
+  translateSystem,
+  type Lang,
   StoredProfileSchema,
   CorrectionsSchema,
   LEVELS,
@@ -18,7 +22,6 @@ import {
   ProfileSchema,
   START_MARKER,
   TONES,
-  TRANSLATE_SYSTEM,
   TranslationSchema,
   correctionsSystem,
   onboardingSystem,
@@ -38,7 +41,9 @@ try {
 const MODEL = process.env.TUTOR_MODEL ?? "claude-opus-5-5";
 const PORT = Number(process.env.PORT ?? 5177);
 const EL = "https://api.elevenlabs.io";
-const PROFILE_PATH = path.join(root, "data", "profile.json");
+// Each study language has its own assessment and plan. English keeps the original file name.
+const profilePath = (lang: Lang) => path.join(root, "data", lang === "en" ? "profile.json" : `profile-${lang}.json`);
+const LangSchema = z.enum(LANG_CODES).default("en");
 const SESSIONS_PATH = path.join(root, "data", "sessions.json");
 
 class UpstreamError extends Error {
@@ -67,14 +72,14 @@ async function eleven(pathname: string, init: RequestInit = {}): Promise<Respons
   return res;
 }
 
-async function saveProfile(profile: Profile): Promise<void> {
-  await mkdir(path.dirname(PROFILE_PATH), { recursive: true });
-  await writeFile(PROFILE_PATH, JSON.stringify(profile, null, 2));
+async function saveProfile(lang: Lang, profile: Profile): Promise<void> {
+  await mkdir(path.dirname(profilePath(lang)), { recursive: true });
+  await writeFile(profilePath(lang), JSON.stringify(profile, null, 2));
 }
 
-async function loadProfile(): Promise<Profile | null> {
+async function loadProfile(lang: Lang): Promise<Profile | null> {
   try {
-    return StoredProfileSchema.parse(JSON.parse(await readFile(PROFILE_PATH, "utf8")));
+    return StoredProfileSchema.parse(JSON.parse(await readFile(profilePath(lang), "utf8")));
   } catch {
     return null;
   }
@@ -106,6 +111,7 @@ const SettingsSchema = z.object({
   tone: z.enum(Object.keys(TONES) as [keyof typeof TONES, ...(keyof typeof TONES)[]]).default("friendly"),
   correctionMode: z.enum(["spoken", "screen", "off"]).default("screen"),
   level: z.enum(["auto", ...LEVELS]).default("auto"),
+  language: LangSchema,
   mascotKind: z.enum(MASCOT_KINDS).default("fox"),
   // Letters, digits, spaces, apostrophes and hyphens only: the name goes into the tutor's instructions.
   mascotName: z.string().max(24).default("").transform((name) => name.replace(/[^\p{L}\p{N} '-]/gu, "").trim() || "Pip"),
@@ -127,7 +133,7 @@ app.onError((err, c) => {
   return c.json({ error: message }, status as 400);
 });
 
-app.get("/api/profile", async (c) => c.json(await loadProfile()));
+app.get("/api/profile", async (c) => c.json(await loadProfile(LangSchema.parse(c.req.query("lang")))));
 
 // The ElevenLabs voice list is optional: the local engine works without it.
 async function elevenCatalog() {
@@ -162,21 +168,22 @@ async function elevenCatalog() {
 }
 
 app.get("/api/config", async (c) =>
-  c.json({ tones: Object.keys(TONES), chatModel: MODEL, backend: backend(), localVoices: LOCAL_VOICES, ...(await elevenCatalog()) }),
+  c.json({ tones: Object.keys(TONES), chatModel: MODEL, backend: backend(), languages: LANGUAGES, localVoices: LOCAL_VOICES, ...(await elevenCatalog()) }),
 );
 
 app.post("/api/stt", async (c) => {
   const audio = await c.req.arrayBuffer();
+  const lang = LangSchema.parse(c.req.query("lang"));
   if (c.req.query("engine") === "local") {
     // The browser sends mono 16 kHz samples as raw 32-bit floats.
     if (audio.byteLength < STT_SAMPLE_RATE || audio.byteLength % 4 !== 0) return c.json({ text: "" });
-    return c.json({ text: await localTranscribe(new Float32Array(audio)) });
+    return c.json({ text: await localTranscribe(new Float32Array(audio), lang) });
   }
   if (audio.byteLength < 1000) return c.json({ text: "" });
   const type = c.req.header("content-type") ?? "audio/webm";
   const form = new FormData();
   form.append("model_id", process.env.STT_MODEL ?? "scribe_v2");
-  form.append("language_code", "en");
+  form.append("language_code", lang);
   form.append("tag_audio_events", "false");
   form.append("file", new Blob([audio], { type }), "speech.webm");
   const res = await eleven("/v1/speech-to-text", { method: "POST", body: form });
@@ -185,8 +192,9 @@ app.post("/api/stt", async (c) => {
 });
 
 // The page calls this when the local engine is selected, so the models are loaded before the first sentence.
-app.post("/api/speech/warmup", (c) => {
-  warmUpLocalSpeech();
+app.post("/api/speech/warmup", async (c) => {
+  const req = z.object({ lang: LangSchema, voiceId: z.string().refine(isLocalVoice).nullable().default(null) }).parse(await c.req.json());
+  warmUpLocalSpeech(req.lang, req.voiceId);
   return c.json({ ok: true });
 });
 
@@ -205,22 +213,27 @@ const TtsSchema = z.object({
   speed: z.number().min(0.7).max(1.2),
   stability: z.number().min(0).max(1),
   style: z.number().min(0).max(1),
+  lang: LangSchema,
 });
 
 app.post("/api/tts", async (c) => {
   const body = (await c.req.json()) as { engine?: unknown };
   if (body.engine === "local") {
     const p = LocalTtsSchema.parse(body);
-    const wav = await localSpeak(p.text, p.voiceId as Parameters<typeof localSpeak>[1], p.speed);
+    const wav = await localSpeak(p.text, p.voiceId, p.speed);
     return new Response(wav, { headers: { "content-type": "audio/wav", "cache-control": "no-store" } });
   }
   const p = TtsSchema.parse(body);
+  // Outside English the model has to be a multilingual one; the 2.5 models also take a language hint.
+  const englishOnly = /^eleven_(flash_v2|turbo_v2|monolingual_v1)$/.test(p.modelId);
+  const modelId = p.lang !== "en" && englishOnly ? "eleven_flash_v2_5" : p.modelId;
   const res = await eleven(`/v1/text-to-speech/${p.voiceId}/stream?output_format=mp3_44100_128`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       text: p.text,
-      model_id: p.modelId,
+      model_id: modelId,
+      language_code: /_v2_5$/.test(modelId) ? p.lang : undefined,
       previous_text: p.previousText,
       voice_settings: {
         stability: p.stability,
@@ -236,12 +249,12 @@ app.post("/api/tts", async (c) => {
 
 app.post("/api/chat", async (c) => {
   const req = ChatSchema.parse(await c.req.json());
-  const profile = await loadProfile();
+  const profile = await loadProfile(req.settings.language);
   const level = req.settings.level === "auto" ? (profile?.level ?? "B1") : req.settings.level;
   const persona = { name: req.settings.mascotName, kind: req.settings.mascotKind };
   const system =
     req.mode === "onboarding"
-      ? onboardingSystem(req.settings.tone, persona)
+      ? onboardingSystem(req.settings.tone, persona, req.settings.language)
       : practiceSystem({
           tone: req.settings.tone,
           persona,
@@ -251,6 +264,7 @@ app.post("/api/chat", async (c) => {
           scenario: req.scenario,
           targetMinutes: req.targetMinutes,
           elapsedMinutes: req.elapsedMinutes,
+          lang: req.settings.language,
         });
 
   const abort = new AbortController();
@@ -275,14 +289,15 @@ const CorrectionsRequest = z.object({
   utterance: z.string().min(1),
   tutorLine: z.string().default(""),
   level: z.enum(["auto", ...LEVELS]).default("auto"),
+  lang: LangSchema,
 });
 
 app.post("/api/corrections", async (c) => {
   const req = CorrectionsRequest.parse(await c.req.json());
-  const profile = await loadProfile();
+  const profile = await loadProfile(req.lang);
   const level = req.level === "auto" ? (profile?.level ?? "B1") : req.level;
   const result = await structured({
-    system: correctionsSystem(level),
+    system: correctionsSystem(level, req.lang),
     user: `<tutor_line>${req.tutorLine}</tutor_line>\n<learner_transcript>${req.utterance}</learner_transcript>`,
     schema: CorrectionsSchema,
     effort: "low",
@@ -291,33 +306,33 @@ app.post("/api/corrections", async (c) => {
 });
 
 app.post("/api/assess", async (c) => {
-  const { history } = z.object({ history: z.array(TurnSchema).min(2) }).parse(await c.req.json());
+  const { history, lang } = z.object({ history: z.array(TurnSchema).min(2), lang: LangSchema }).parse(await c.req.json());
   const transcript = history
     .map((t) => `${t.role === "user" ? "Learner" : "Tutor"}: ${t.content}`)
     .join("\n");
   const profile = await structured({
-    system: ASSESS_SYSTEM,
+    system: assessSystem(lang),
     user: `<transcript>\n${transcript}\n</transcript>`,
     schema: ProfileSchema,
     effort: "medium",
   });
   if (!profile) throw new UpstreamError(502, "Não foi possível gerar a avaliação. Tente novamente.");
   const stored: Profile = { ...profile, done: [] };
-  await saveProfile(stored);
+  await saveProfile(lang, stored);
   return c.json(stored);
 });
 
 // A finished activity leaves the list and a new one, planned from recent practice, takes its place.
 app.post("/api/activities/complete", async (c) => {
-  const { title } = z.object({ title: z.string().min(1).max(200) }).parse(await c.req.json());
-  const profile = await loadProfile();
+  const { title, lang } = z.object({ title: z.string().min(1).max(200), lang: LangSchema }).parse(await c.req.json());
+  const profile = await loadProfile(lang);
   if (!profile) throw new UpstreamError(404, "Ainda não há avaliação salva.");
   const finished = profile.activities.find((activity) => activity.title === title);
   if (!finished) return c.json(profile);
   const entry = { ...finished, completedAt: Date.now() };
 
   const errors = new Map<string, number>();
-  for (const session of (await loadSessions()).slice(-10)) {
+  for (const session of (await loadSessions()).filter((session) => session.language === lang).slice(-10)) {
     for (const turn of session.turns) {
       for (const fix of turn.corrections ?? []) {
         const key = `${fix.original} -> ${fix.corrected}`;
@@ -329,7 +344,7 @@ app.post("/api/activities/complete", async (c) => {
   const done = [...profile.done.map((activity) => activity.title), title];
   const waiting = profile.activities.filter((activity) => activity.title !== title);
   const next = await structured({
-    system: NEXT_ACTIVITY_SYSTEM,
+    system: nextActivitySystem(lang),
     user: [
       `<level>${profile.level}</level>`,
       `<goal>${profile.goal}</goal>`,
@@ -344,20 +359,20 @@ app.post("/api/activities/complete", async (c) => {
   if (!next) throw new UpstreamError(502, "Não foi possível criar a nova atividade. Tente novamente.");
 
   // Re-read before saving so a change made while the activity was being planned is not lost.
-  const latest = (await loadProfile()) ?? profile;
+  const latest = (await loadProfile(lang)) ?? profile;
   const updated: Profile = {
     ...latest,
     done: latest.done.some((activity) => activity.title === title) ? latest.done : [...latest.done, entry],
     activities: [...latest.activities.filter((activity) => activity.title !== title), next],
   };
-  await saveProfile(updated);
+  await saveProfile(lang, updated);
   return c.json(updated);
 });
 
 app.post("/api/translate", async (c) => {
-  const req = z.object({ text: z.string().min(1).max(4000), word: z.string().max(80).optional() }).parse(await c.req.json());
+  const req = z.object({ text: z.string().min(1).max(4000), word: z.string().max(80).optional(), lang: LangSchema }).parse(await c.req.json());
   const user = req.word ? `<word>${req.word}</word>\n<text>${req.text}</text>` : `<text>${req.text}</text>`;
-  const result = await structured({ system: TRANSLATE_SYSTEM, user, schema: TranslationSchema, effort: "low" });
+  const result = await structured({ system: translateSystem(req.lang), user, schema: TranslationSchema, effort: "low" });
   if (!result) throw new UpstreamError(502, "Não foi possível traduzir. Tente de novo.");
   return c.json(result);
 });
@@ -369,6 +384,7 @@ const SessionSchema = z.object({
   startedAt: z.number(),
   lastActivityAt: z.number(),
   mode: z.enum(["onboarding", "practice"]),
+  language: LangSchema,
   title: z.string().max(200),
   completed: z.boolean(),
   turns: z.array(
@@ -410,7 +426,7 @@ app.put("/api/sessions/:id", async (c) => {
 });
 
 app.delete("/api/profile", async (c) => {
-  await rm(PROFILE_PATH, { force: true });
+  await rm(profilePath(LangSchema.parse(c.req.query("lang"))), { force: true });
   return c.json({ ok: true });
 });
 

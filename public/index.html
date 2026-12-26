@@ -3,14 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>English Tutor</title>
+<title>Tutor de idiomas</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="app">
   <header id="topbar">
-    <h1>English Tutor</h1>
+    <h1>Tutor de idiomas</h1>
     <span class="spacer"></span>
+    <span id="lang-name"></span>
     <button id="level-chip" class="ghost" title="Ver minha avaliação" hidden>Nível <b id="level-badge"></b></button>
   </header>
 
@@ -60,7 +61,7 @@
         <button id="toggle-translation" type="button" class="ctl toggle tip-left" aria-pressed="false" aria-label="Tradução" data-tip="Tradução automática · tecla T">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9M8.500 4v2M11 6c-.5 3.500-3 6.500-6.500 8M6.500 10c1 2 3 3.500 5 4.200"/><path d="M13 20l4-9 4 9M14.500 17h5"/></svg>
         </button>
-        <form id="text-form"><input id="text-input" placeholder="Digite em inglês…" autocomplete="off"></form>
+        <form id="text-form"><input id="text-input" placeholder="Digite…" autocomplete="off"></form>
         <button id="talk" type="button" aria-label="Segure para falar" data-tip="Segure para falar · ou segure a barra de espaço">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1"/><path d="M12 18v4"/></svg>
         </button>
@@ -127,6 +128,17 @@
     </section>
     <section>
       <h3>Conversa</h3>
+      <label>Idioma de estudo
+        <select id="language">
+          <option value="en">Inglês</option>
+          <option value="es">Espanhol</option>
+          <option value="fr">Francês</option>
+          <option value="it">Italiano</option>
+          <option value="de">Alemão</option>
+          <option value="zh">Chinês (mandarim)</option>
+        </select>
+        <small>Cada idioma tem sua própria avaliação de nível, suas atividades e seu progresso.</small>
+      </label>
       <label>Tom do tutor
         <select id="tone">
           <option value="friendly">Amigável e casual</option>

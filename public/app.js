@@ -14,9 +14,9 @@ const state = {
 
 // ---------- settings ----------
 
-const DEFAULTS = { engine: "local", localVoice: "af_heart", voice: "", ttsModel: "", speed: 0.95, stability: 0.45, style: 0.2, tone: "friendly", correctionMode: "screen", level: "auto", mascot: "fox", mascotName: "", scene: "room", captions: true, autoTranslate: false };
+const DEFAULTS = { language: "en", byLang: {}, engine: "local", localVoice: "", voice: "", ttsModel: "", speed: 0.95, stability: 0.45, style: 0.2, tone: "friendly", correctionMode: "screen", level: "auto", mascot: "fox", mascotName: "", scene: "room", captions: true, autoTranslate: false };
 const settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem("tutor-settings") ?? "{}") };
-const FIELDS = { engine: "engine", localVoice: "local-voice", voice: "voice", ttsModel: "tts-model", speed: "speed", stability: "stability", style: "style", tone: "tone", correctionMode: "correction-mode", level: "level", mascotName: "mascot-name", scene: "scene-select" };
+const FIELDS = { language: "language", engine: "engine", localVoice: "local-voice", voice: "voice", ttsModel: "tts-model", speed: "speed", stability: "stability", style: "style", tone: "tone", correctionMode: "correction-mode", level: "level", mascotName: "mascot-name", scene: "scene-select" };
 const NUMERIC = new Set(["speed", "stability", "style"]);
 
 function syncSettingsUi() {
@@ -25,6 +25,46 @@ function syncSettingsUi() {
     if (NUMERIC.has(key)) $(`${id}-out`).textContent = Number(settings[key]).toFixed(2);
   }
   document.body.dataset.engine = settings.engine;
+}
+
+const LANGS = {
+  en: { label: "Inglês", typing: "Digite em inglês…", sample: "Hi! This is how I sound. Shall we practise some English today?" },
+  es: { label: "Espanhol", typing: "Digite em espanhol…", sample: "¡Hola! Así es mi voz. ¿Practicamos un poco de español hoy?" },
+  fr: { label: "Francês", typing: "Digite em francês…", sample: "Bonjour ! Voici ma voix. On pratique un peu de français aujourd'hui ?" },
+  it: { label: "Italiano", typing: "Digite em italiano…", sample: "Ciao! Questa è la mia voce. Facciamo un po' di pratica di italiano oggi?" },
+  de: { label: "Alemão", typing: "Digite em alemão…", sample: "Hallo! So klinge ich. Wollen wir heute ein bisschen Deutsch üben?" },
+  zh: { label: "Chinês", typing: "Digite em chinês…", sample: "你好！这是我的声音。我们今天练习一点中文，好吗？" },
+};
+if (!LANGS[settings.language]) settings.language = "en";
+let activeLang = settings.language;
+const lang = () => settings.language;
+
+/** Level and local voice are kept per study language; this swaps them when the language changes. */
+function swapLanguageSettings() {
+  settings.byLang[activeLang] = { level: settings.level, localVoice: settings.localVoice };
+  const saved = settings.byLang[settings.language] ?? {};
+  settings.level = saved.level ?? "auto";
+  settings.localVoice = saved.localVoice ?? "";
+  activeLang = settings.language;
+}
+
+/** Fills everything that depends on the study language: voices, saved assessment, labels. */
+async function applyLanguage() {
+  const voices = (state.config.localVoices ?? []).filter((v) => v.lang === lang());
+  fillSelect($("local-voice"), voices, (v) => [v.name, v.accent, v.gender].filter(Boolean).join(" · "));
+  if (!voices.some((v) => v.id === settings.localVoice)) settings.localVoice = voices[0]?.id ?? "";
+  $("lang-name").textContent = LANGS[lang()].label;
+  $("text-input").placeholder = LANGS[lang()].typing;
+  saveSettings();
+  syncSettingsUi();
+  applyEngine();
+  try {
+    state.config.profile = await (await api(`/api/profile?lang=${lang()}`)).json();
+  } catch (err) {
+    showError(err.message);
+  }
+  renderProfile();
+  if (!state.session) renderEmpty("");
 }
 
 const isLocal = () => settings.engine !== "elevenlabs";
@@ -36,9 +76,9 @@ function applyEngine() {
   $("banner").hidden = isLocal() || !problem;
   if (problem) $("banner").textContent = `ElevenLabs: ${problem}. A conversa funciona por texto, ou troque o motor de voz para Local nas configurações.`;
   $("engine-note").textContent = isLocal()
-    ? "Na primeira vez baixa os modelos de voz (cerca de 170 MB); depois funciona sem internet."
+    ? "Na primeira vez em cada idioma baixa a voz (cerca de 65 MB) e, uma única vez, o modelo de escuta (200 MB); depois funciona sem internet."
     : "Cada fala do tutor e cada gravação sua consomem créditos do ElevenLabs.";
-  if (isLocal()) api("/api/speech/warmup", { method: "POST" }).catch(() => {});
+  if (isLocal() && state.config?.localVoices) postJson("/api/speech/warmup", { lang: lang(), voiceId: settings.localVoice || null }).catch(() => {});
 }
 
 for (const [key, id] of Object.entries(FIELDS)) {
@@ -47,7 +87,8 @@ for (const [key, id] of Object.entries(FIELDS)) {
     saveSettings();
     syncSettingsUi();
     if (key === "mascotName" || key === "scene") renderTutor();
-    if (key === "engine") { stopSpeaking(); applyEngine(); }
+    if (key === "engine" || key === "localVoice") { stopSpeaking(); applyEngine(); }
+    if (key === "language") { stopSpeaking(); swapLanguageSettings(); applyLanguage(); }
   });
 }
 
@@ -166,6 +207,7 @@ function fetchSpeech(text, previousText) {
     speed: settings.speed,
     stability: settings.stability,
     style: settings.style,
+    lang: lang(),
   }).then((res) => res.blob());
 }
 
@@ -231,11 +273,12 @@ function takeSentences(buffer, flush = false) {
   let rest = buffer;
   let held = "";
   for (;;) {
-    const match = rest.match(/^[\s\S]*?[.!?…]+["')\]]*\s+/);
+    // Chinese sentence marks are not followed by a space.
+    const match = rest.match(/^[\s\S]*?(?:[.!?…]+["')\]]*\s+|[。！？]+[”」]*\s*)/);
     if (!match) break;
     held += match[0];
     rest = rest.slice(match[0].length);
-    if (held.trim().length >= 24) { out.push(held.trim()); held = ""; }
+    if (held.trim().length >= (/[。！？]/.test(held) ? 6 : 24)) { out.push(held.trim()); held = ""; }
   }
   rest = held + rest;
   if (flush && rest.trim()) { out.push(rest.trim()); rest = ""; }
@@ -282,9 +325,9 @@ function addReplay(el, text) {
 const translations = new Map();
 
 function translate(text, word) {
-  const key = `${word ?? ""}|${text}`;
+  const key = `${lang()}|${word ?? ""}|${text}`;
   if (!translations.has(key)) {
-    const request = postJson("/api/translate", { text, word })
+    const request = postJson("/api/translate", { text, word, lang: lang() })
       .then((res) => res.json())
       .then((body) => body.translation);
     request.catch(() => translations.delete(key));
@@ -306,7 +349,7 @@ function hideTip() {
 /** The sentence of `text` that contains the character at `index`. */
 function sentenceAt(text, index) {
   let start = 0;
-  for (const sentence of text.match(/[^.!?…]+[.!?…]*["')\]]*\s*/g) ?? [text]) {
+  for (const sentence of text.match(/[^.!?…。！？]+[.!?…。！？]*["')\]”」]*\s*/g) ?? [text]) {
     if (index < start + sentence.length) return sentence.trim();
     start += sentence.length;
   }
@@ -358,10 +401,11 @@ chat.addEventListener("scroll", hideTip);
 function fillTutorLine(bubble, text) {
   const line = document.createElement("span");
   let at = 0;
-  for (const part of text.split(/([A-Za-z][A-Za-z'’-]*)/)) {
+  // The segmenter finds words in any language, including Chinese, which has no spaces.
+  for (const { segment: part, isWordLike } of new Intl.Segmenter(lang(), { granularity: "word" }).segment(text)) {
     const offset = at;
     at += part.length;
-    if (/^[A-Za-z]/.test(part)) {
+    if (isWordLike && /\p{L}/u.test(part)) {
       const word = Object.assign(document.createElement("span"), { className: "w", textContent: part });
       word.dataset.at = offset;
       word.onclick = () => showWordTip(word, text);
@@ -494,11 +538,10 @@ async function tutorTurn() {
       scenario: s.scenario,
       targetMinutes: s.minutes,
       elapsedMinutes: (Date.now() - s.startedAt) / 60_000,
-      settings: { tone: settings.tone, correctionMode: settings.correctionMode, level: settings.level, mascotName: tutor().name, mascotKind: tutor().id },
+      settings: { tone: settings.tone, correctionMode: settings.correctionMode, level: settings.level, language: lang(), mascotName: tutor().name, mascotKind: tutor().id },
     });
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let raw = "";
-    let opening = true;
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -514,19 +557,8 @@ async function tutorTurn() {
         bubble.textContent = text;
         caption.textContent = text;
         chat.scrollTop = chat.scrollHeight;
-        if (opening && isLocal()) {
-          // The local voice takes about half as long to generate as the audio lasts, so the first
-          // thing said is cut at the first comma or full stop to get the tutor talking sooner.
-          const first = unsent.match(/^[\s\S]{12,}?[,;:.!?…]+["')\]]*\s+/);
-          if (first) {
-            speaker.say(first[0].trim());
-            unsent = unsent.slice(first[0].length);
-            opening = false;
-          }
-        }
         const [sentences, rest] = takeSentences(unsent);
         unsent = rest;
-        if (sentences.length) opening = false;
         sentences.forEach((sentence) => speaker.say(sentence));
         setStatus("");
       }
@@ -572,7 +604,7 @@ async function tutorTurn() {
 function saveSession(s) {
   if (!s.turns.length) return;
   s.lastActivityAt = Date.now();
-  const record = { id: s.id, startedAt: s.startedAt, lastActivityAt: s.lastActivityAt, mode: s.mode, title: s.title, completed: s.completed, turns: s.turns };
+  const record = { id: s.id, language: s.language, startedAt: s.startedAt, lastActivityAt: s.lastActivityAt, mode: s.mode, title: s.title, completed: s.completed, turns: s.turns };
   api(`/api/sessions/${s.id}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(record) }).catch((err) =>
     console.error("Falha ao salvar a sessão", err),
   );
@@ -613,7 +645,7 @@ async function userSaid(text) {
   s.turns.push(turn);
   saveSession(s);
   if (s.mode === "practice" && settings.correctionMode !== "off") {
-    postJson("/api/corrections", { utterance: text, tutorLine: lastTutor, level: settings.level })
+    postJson("/api/corrections", { utterance: text, tutorLine: lastTutor, level: settings.level, lang: lang() })
       .then((res) => res.json())
       .then((result) => {
         turn.corrections = result.corrections;
@@ -627,7 +659,7 @@ async function userSaid(text) {
 
 function startSession(mode, title, scenario = null, minutes = null) {
   stopSpeaking();
-  state.session = { id: crypto.randomUUID(), startedAt: Date.now(), lastActivityAt: Date.now(), mode, scenario, title, minutes, completed: false, history: [], turns: [] };
+  state.session = { id: crypto.randomUUID(), language: lang(), startedAt: Date.now(), lastActivityAt: Date.now(), mode, scenario, title, minutes, completed: false, history: [], turns: [] };
   chat.replaceChildren();
   clearStage();
   emptyText = "";
@@ -647,7 +679,7 @@ async function completeActivity(title) {
   state.planning = title;
   renderProfile();
   try {
-    state.config.profile = await (await postJson("/api/activities/complete", { title })).json();
+    state.config.profile = await (await postJson("/api/activities/complete", { title, lang: lang() })).json();
   } catch (err) {
     showError(`Nova atividade: ${err.message}`);
   }
@@ -692,8 +724,8 @@ async function startRecording() {
     setStatus("Transcrevendo…");
     try {
       const res = isLocal()
-        ? await api("/api/stt?engine=local", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: await toSamples(blob) })
-        : await api("/api/stt", { method: "POST", headers: { "content-type": rec.mimeType }, body: blob });
+        ? await api(`/api/stt?engine=local&lang=${lang()}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: await toSamples(blob) })
+        : await api(`/api/stt?lang=${lang()}`, { method: "POST", headers: { "content-type": rec.mimeType }, body: blob });
       const { text } = await res.json();
       setStatus("");
       if (text) await userSaid(text);
@@ -802,7 +834,7 @@ $("done-count").onclick = async () => {
   const done = [...(state.config.profile?.done ?? [])].reverse();
   let sessions = [];
   try {
-    sessions = await (await api("/api/sessions")).json();
+    sessions = (await (await api("/api/sessions")).json()).filter((s) => s.language === lang());
   } catch {
     // The list is still useful without the session numbers.
   }
@@ -850,7 +882,8 @@ $("done-count").onclick = async () => {
 $("open-dashboard").onclick = async () => {
   $("dashboard").showModal();
   try {
-    renderDashboard($("dashboard-body"), await (await api("/api/sessions")).json());
+    const sessions = await (await api("/api/sessions")).json();
+    renderDashboard($("dashboard-body"), sessions.filter((s) => s.language === lang()));
   } catch (err) {
     $("dashboard-body").textContent = err.message;
   }
@@ -867,7 +900,7 @@ $("finish-onboarding").onclick = async () => {
   updateHeader();
   const note = addMessage("assistant pending", "Analisando a conversa e montando seu plano…");
   try {
-    const res = await postJson("/api/assess", { history: s.history });
+    const res = await postJson("/api/assess", { history: s.history, lang: lang() });
     state.config.profile = await res.json();
     renderProfile();
     state.busy = false;
@@ -883,7 +916,7 @@ $("finish-onboarding").onclick = async () => {
 
 $("redo").onclick = async () => {
   if (!confirm("Apagar a avaliação atual e refazer a conversa inicial?")) return;
-  await api("/api/profile", { method: "DELETE" });
+  await api(`/api/profile?lang=${lang()}`, { method: "DELETE" });
   $("profile").close();
   state.config.profile = null;
   renderProfile();
@@ -901,7 +934,7 @@ for (const dialog of document.querySelectorAll("dialog")) {
 $("preview").onclick = (e) => {
   e.preventDefault();
   if (isLocal()) {
-    speakWhole("Hi! This is how I sound. Shall we practise some English today?");
+    speakWhole(LANGS[lang()].sample);
     return;
   }
   const voice = state.config.voices.find((v) => v.id === settings.voice);
@@ -922,7 +955,7 @@ syncSettingsUi();
 applyCallOptions();
 renderTutor();
 try {
-  state.config.profile = await (await api("/api/profile")).json();
+  state.config.profile = await (await api(`/api/profile?lang=${lang()}`)).json();
 } catch (err) {
   showError(err.message);
 }
@@ -931,17 +964,14 @@ renderTutor();
 
 try {
   Object.assign(state.config, await (await api("/api/config")).json());
-  const { voices, ttsModels, localVoices } = state.config;
-  fillSelect($("local-voice"), localVoices, (v) => [v.name, v.accent, v.gender].join(" · "));
-  if (!localVoices.some((v) => v.id === settings.localVoice)) settings.localVoice = localVoices[0]?.id ?? "";
+  const { voices, ttsModels } = state.config;
   fillSelect($("voice"), voices, (v) => [v.name, v.accent, v.gender].filter(Boolean).join(" · "));
   fillSelect($("tts-model"), ttsModels, (m) => m.name);
   if (!voices.some((v) => v.id === settings.voice)) settings.voice = voices[0]?.id ?? "";
   if (!ttsModels.some((m) => m.id === settings.ttsModel)) {
     settings.ttsModel = (ttsModels.find((m) => m.id.includes("flash")) ?? ttsModels[0])?.id ?? "";
   }
-  syncSettingsUi();
-  applyEngine();
+  await applyLanguage();
 } catch (err) {
   $("banner").hidden = false;
   $("banner").textContent = err.message;

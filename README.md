@@ -1,10 +1,10 @@
 # English Tutor
 
-Conversa por voz em inglês com um tutor (Claude) para uso pessoal: avaliação inicial de nível e meta, plano de atividades, correções na tela e voz local gratuita (Kokoro + Whisper, rodando neste computador) ou ElevenLabs, à escolha nas configurações.
+Conversa por voz com um tutor de idiomas (inglês, espanhol, francês, italiano, alemão e chinês) (Claude) para uso pessoal: avaliação inicial de nível e meta, plano de atividades, correções na tela e voz local gratuita (vozes Piper + escuta Whisper pelo sherpa-onnx, rodando neste computador) ou ElevenLabs, à escolha nas configurações.
 
 ## Configurar
 
-1. `cp .env.example .env`. A voz local não precisa de chave; na primeira vez ela baixa cerca de 170 MB de modelos. Preencha `ELEVENLABS_API_KEY` só se quiser usar o ElevenLabs.
+1. `cp .env.example .env`. A voz local não precisa de chave; na primeira vez ela baixa para `models/` o modelo de escuta (200 MB) e a voz de cada idioma usado (65 MB). Preencha `ELEVENLABS_API_KEY` só se quiser usar o ElevenLabs.
 2. Claude, um dos dois modos (o servidor escolhe sozinho):
    - **CLI local (padrão sem chave):** usa o `claude` (Claude Code) já logado na sua assinatura. Se você usa perfis, aponte `CLAUDE_HOME` no `.env` para a pasta do perfil.
    - **API:** preencha `ANTHROPIC_API_KEY` no `.env` com uma chave do Claude Console.
