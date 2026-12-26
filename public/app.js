@@ -498,6 +498,7 @@ async function tutorTurn() {
     });
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let raw = "";
+    let opening = true;
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -513,8 +514,19 @@ async function tutorTurn() {
         bubble.textContent = text;
         caption.textContent = text;
         chat.scrollTop = chat.scrollHeight;
+        if (opening && isLocal()) {
+          // The local voice takes about half as long to generate as the audio lasts, so the first
+          // thing said is cut at the first comma or full stop to get the tutor talking sooner.
+          const first = unsent.match(/^[\s\S]{12,}?[,;:.!?…]+["')\]]*\s+/);
+          if (first) {
+            speaker.say(first[0].trim());
+            unsent = unsent.slice(first[0].length);
+            opening = false;
+          }
+        }
         const [sentences, rest] = takeSentences(unsent);
         unsent = rest;
+        if (sentences.length) opening = false;
         sentences.forEach((sentence) => speaker.say(sentence));
         setStatus("");
       }
