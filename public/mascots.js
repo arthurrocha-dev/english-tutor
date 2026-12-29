@@ -88,6 +88,21 @@ const DRAWINGS = {
     <ellipse cx="42" cy="28" rx="5" ry="18" fill="#ffc2cf" transform="rotate(-8 42 28)"/><ellipse cx="78" cy="28" rx="5" ry="18" fill="#ffc2cf" transform="rotate(8 78 28)"/>
     <ellipse cx="60" cy="74" rx="40" ry="34" fill="#f6ede6"/>
     ${face({ eyeY: 68, mouthY: 87, nose: `<ellipse cx="60" cy="81" rx="4" ry="3" fill="#ff8fa3"/>` })}`,
+  elephant: () => `
+    <ellipse cx="19" cy="54" rx="19" ry="26" fill="#9fb4cc"/><ellipse cx="101" cy="54" rx="19" ry="26" fill="#9fb4cc"/>
+    <ellipse cx="21" cy="55" rx="11" ry="17" fill="#f4b8c4"/><ellipse cx="99" cy="55" rx="11" ry="17" fill="#f4b8c4"/>
+    <ellipse cx="60" cy="62" rx="37" ry="40" fill="#9fb4cc"/>
+    <path d="M47 27 q13 -7 26 0" fill="none" stroke="#8aa0ba" stroke-width="3" stroke-linecap="round"/>
+    ${
+      // The trunk hangs down the middle, so the mouth sits beside it where it stays visible when talking.
+      face({ eyeY: 54, eyeDx: 20, mouthY: 84 })
+        .replace('d="M52 84 q8 8 16 0"', 'd="M70 85 q6 6 12 0"')
+        .replace('cx="60" cy="87" rx="7" ry="6"', 'cx="76" cy="88" rx="6" ry="5.5"')
+        .replace("transform-origin:60px 87px", "transform-origin:76px 88px")
+    }
+    <path d="M59 60 C59 78 61 90 52 93 C46 95 42 91 43 86" fill="none" stroke="#8aa0ba" stroke-width="15" stroke-linecap="round"/>
+    <path d="M59 60 C59 78 61 90 52 93 C46 95 42 91 43 86" fill="none" stroke="#9fb4cc" stroke-width="12" stroke-linecap="round"/>
+    <path d="M54 68 h10 M54 75 h10 M54.500 82 h9.500" fill="none" stroke="#8aa0ba" stroke-width="1.6" stroke-linecap="round"/>`,
   robot: () => `
     <path d="M60 22 v-12" stroke="#5b6b82" stroke-width="4" stroke-linecap="round"/><circle cx="60" cy="9" r="6" fill="#ffb74d"/>
     <rect x="8" y="56" width="12" height="24" rx="6" fill="#5b6b82"/><rect x="100" y="56" width="12" height="24" rx="6" fill="#5b6b82"/>
@@ -104,6 +119,7 @@ const BODIES = {
   panda: { fill: INK, belly: "#fbfbf8", neck: "#69b86b" },
   frog: { fill: "#6cc46a", belly: "#d9f3c4", neck: "#f2b33d" },
   bunny: { fill: "#f6ede6", belly: "#ffffff", neck: "#f08a3c" },
+  elephant: { fill: "#9fb4cc", belly: "#dbe5f0", neck: "#f2b33d" },
 };
 
 function bust(id) {
@@ -122,11 +138,11 @@ function bust(id) {
     // A collar with a name tag, sitting right under the chin.
     return `${clip}${body}
     <g clip-path="url(#body-${id})">
-      <path d="M20 110 Q60 131 100 110 L100 118.500 Q60 139.500 20 118.500 Z" fill="${b.neck}" stroke="${b.stroke}" stroke-width="1.6"/>
+      <path d="M20 97 Q60 116 100 97 L100 105.500 Q60 124.500 20 105.500 Z" fill="${b.neck}" stroke="${b.stroke}" stroke-width="1.6"/>
     </g>${outline}
-    <circle cx="60" cy="129.500" r="2.200" fill="none" stroke="#B9862B" stroke-width="1.400"/>
-    <circle cx="60" cy="136" r="5" fill="#F4C24F" stroke="${b.stroke}" stroke-width="1.600"/>
-    <circle cx="58.500" cy="134.500" r="1.300" fill="#FCE7A8"/>`;
+    <circle cx="60" cy="115.500" r="2.200" fill="none" stroke="#B9862B" stroke-width="1.400"/>
+    <circle cx="60" cy="122" r="5" fill="#F4C24F" stroke="${b.stroke}" stroke-width="1.600"/>
+    <circle cx="58.500" cy="120.500" r="1.300" fill="#FCE7A8"/>`;
   }
   return `${clip}${body}
     <g clip-path="url(#body-${id})">
@@ -142,6 +158,7 @@ export const MASCOTS = [
   { id: "panda", label: "Panda", defaultName: "Bao" },
   { id: "frog", label: "Sapo", defaultName: "Juno" },
   { id: "bunny", label: "Coelho", defaultName: "Lulu" },
+  { id: "elephant", label: "Elefante", defaultName: "Nino" },
   { id: "robot", label: "Robô", defaultName: "Bit" },
 ];
 

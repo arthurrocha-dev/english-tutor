@@ -96,7 +96,7 @@ const speechRules = (lang: Lang) => `Everything you write is converted to speech
 
 export const START_MARKER = "[The session is starting now. Greet the learner and begin.]";
 
-export const MASCOT_KINDS = ["kyra", "fox", "cat", "panda", "frog", "bunny", "robot"] as const;
+export const MASCOT_KINDS = ["kyra", "fox", "cat", "panda", "frog", "bunny", "elephant", "robot"] as const;
 const KIND_DESCRIPTION: Record<(typeof MASCOT_KINDS)[number], string> = {
   kyra: "miniature pinscher puppy",
   fox: "fox",
@@ -104,6 +104,7 @@ const KIND_DESCRIPTION: Record<(typeof MASCOT_KINDS)[number], string> = {
   panda: "panda",
   frog: "frog",
   bunny: "bunny",
+  elephant: "baby elephant",
   robot: "little robot",
 };
 export type Persona = { name: string; kind: (typeof MASCOT_KINDS)[number] };
