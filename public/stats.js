@@ -1,6 +1,7 @@
 // Pure functions that turn saved sessions into the numbers the progress dashboard shows.
 
 const DAY = 86_400_000;
+export const MIN_CHECKED = 3;
 
 export function dayKey(timestamp) {
   const d = new Date(timestamp);
@@ -29,15 +30,17 @@ export function accuracy(sessions) {
 export function computeStats(sessions, now = Date.now()) {
   const ordered = [...sessions].sort((a, b) => a.startedAt - b.startedAt);
   const minutesByDay = new Map();
+  const sessionsByDay = new Map();
   for (const session of ordered) {
     const key = dayKey(session.startedAt);
     minutesByDay.set(key, (minutesByDay.get(key) ?? 0) + sessionMinutes(session));
+    sessionsByDay.set(key, (sessionsByDay.get(key) ?? 0) + 1);
   }
 
   const daily = [];
   for (let back = 13; back >= 0; back--) {
     const date = new Date(now - back * DAY);
-    daily.push({ date, key: dayKey(date), minutes: minutesByDay.get(dayKey(date)) ?? 0 });
+    daily.push({ date, key: dayKey(date), minutes: minutesByDay.get(dayKey(date)) ?? 0, sessions: sessionsByDay.get(dayKey(date)) ?? 0 });
   }
 
   // The streak counts back from today, or from yesterday when today has no practice yet.
@@ -47,7 +50,8 @@ export function computeStats(sessions, now = Date.now()) {
   const practice = ordered.filter((session) => session.mode === "practice");
   const perSession = practice
     .map((session) => ({ session, result: accuracy([session]) }))
-    .filter((entry) => entry.result)
+    // A session with one or two lines says little: a single slip swings it from 100% to 50%.
+    .filter((entry) => entry.result && entry.result.checked >= MIN_CHECKED)
     .slice(-12)
     .map(({ session, result }) => ({ startedAt: session.startedAt, title: session.title, ...result }));
 

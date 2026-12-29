@@ -159,6 +159,8 @@ label input[type=text] { display: block; width: 100%; margin-top: 4px; }
 .viz-value { fill: var(--ink); font-size: 12px; font-weight: 600; }
 .viz-mark { fill: var(--series-1); }
 .viz-line { fill: none; stroke: var(--series-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.viz-area { fill: var(--series-1); opacity: .1; }
+.viz-reference { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; }
 .viz-dot { fill: var(--series-1); stroke: var(--panel); stroke-width: 2; }
 .viz-hit { fill: transparent; outline: none; cursor: default; }
 .viz-hit:hover, .viz-hit:focus-visible { fill: color-mix(in srgb, var(--ink) 7%, transparent); }

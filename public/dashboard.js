@@ -1,4 +1,4 @@
-import { accuracy, computeStats, sessionMinutes } from "./stats.js";
+import { MIN_CHECKED, accuracy, computeStats, sessionMinutes } from "./stats.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -93,7 +93,7 @@ function minutesChart(daily) {
       chart.append(svg("text", { x: x + barWidth / 2, y: frame.height - 10, "text-anchor": "middle", class: "viz-axis" }, i === daily.length - 1 ? "hoje" : shortDate(day.date)));
     }
     const hit = svg("rect", { x: frame.left + slot * i, y: frame.top, width: slot, height: plotHeight, class: "viz-hit", tabindex: 0 });
-    tips.bind(hit, [longDate(day.date), day.minutes ? `${day.minutes} min de prática` : "Sem prática"]);
+    tips.bind(hit, [longDate(day.date), day.minutes ? `${day.minutes} min em ${day.sessions} ${day.sessions === 1 ? "sessão" : "sessões"}` : "Sem prática"]);
     chart.append(hit);
   });
   chart.append(svg("line", { x1: frame.left, x2: frame.width - frame.right, y1: baseline, y2: baseline, class: "viz-baseline" }));
@@ -102,35 +102,54 @@ function minutesChart(daily) {
 }
 
 function accuracyChart(perSession) {
-  const figure = chartFrame("Falas sem correção", "Por sessão de prática, as 12 mais recentes");
+  const figure = chartFrame("Falas sem correção", `Por sessão de prática com ${MIN_CHECKED} falas ou mais, as 12 mais recentes`);
   if (!perSession.length) {
-    figure.append(el("p", { className: "viz-empty", textContent: "Aparece depois da primeira atividade com as correções ligadas." }));
+    figure.append(el("p", { className: "viz-empty", textContent: `Aparece depois de uma atividade com pelo menos ${MIN_CHECKED} falas corrigidas.` }));
     return figure;
   }
   const tips = attachTooltip(figure);
-  const frame = { width: 560, height: 220, left: 44, right: 52, top: 22, bottom: 30 };
+  const frame = { width: 560, height: 220, left: 44, right: 78, top: 22, bottom: 30 };
   const chart = svg("svg", { viewBox: `0 0 ${frame.width} ${frame.height}`, role: "img", "aria-label": "Percentual de falas sem correção por sessão" });
   grid(chart, frame, [0, 0.5, 1].map((at) => ({ at, value: at * 100 })), (value) => `${value}%`);
 
   const plotWidth = frame.width - frame.left - frame.right;
   const plotHeight = frame.height - frame.top - frame.bottom;
-  const point = (entry, i) => ({
+  const baseline = frame.top + plotHeight;
+  const yOf = (pct) => frame.top + plotHeight * (1 - pct / 100);
+  const points = perSession.map((entry, i) => ({
     x: frame.left + (perSession.length === 1 ? plotWidth / 2 : (plotWidth * i) / (perSession.length - 1)),
-    y: frame.top + plotHeight * (1 - entry.pct / 100),
-  });
-  const points = perSession.map(point);
-  if (points.length > 1) chart.append(svg("path", { d: points.map((p, i) => `${i ? "L" : "M"}${p.x} ${p.y}`).join(" "), class: "viz-line" }));
+    y: yOf(entry.pct),
+  }));
+  const last = points.at(-1);
+
+  let averageY = null;
+  if (points.length > 1) {
+    const line = points.map((p, i) => `${i ? "L" : "M"}${p.x} ${p.y}`).join(" ");
+    chart.append(svg("path", { d: `${line} L${last.x} ${baseline} L${points[0].x} ${baseline} Z`, class: "viz-area" }));
+    // The average over the plotted sessions, weighted by how many lines each one had.
+    const average = Math.round((perSession.reduce((sum, e) => sum + e.clean, 0) / perSession.reduce((sum, e) => sum + e.checked, 0)) * 100);
+    averageY = yOf(average);
+    chart.append(svg("line", { x1: frame.left, x2: frame.width - frame.right, y1: averageY, y2: averageY, class: "viz-reference" }));
+    chart.append(svg("text", { x: frame.width - frame.right + 8, y: yOf(average) + 4, class: "viz-axis" }, `média ${average}%`));
+    chart.append(svg("path", { d: line, class: "viz-line" }));
+  }
+
+  // Sessions on the same day are told apart by the time they started.
+  const sameDay = new Set(perSession.map((entry) => shortDate(entry.startedAt))).size === 1;
+  const when = (entry) => (sameDay ? new Date(entry.startedAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : shortDate(entry.startedAt));
   points.forEach((p, i) => {
     const entry = perSession[i];
     chart.append(svg("circle", { cx: p.x, cy: p.y, r: 4.5, class: "viz-dot" }));
     const hit = svg("circle", { cx: p.x, cy: p.y, r: 14, class: "viz-hit", tabindex: 0 });
-    tips.bind(hit, [`${entry.pct}% sem correção`, `${entry.clean} de ${entry.checked} falas`, `${entry.title} · ${shortDate(entry.startedAt)}`]);
+    tips.bind(hit, [`${entry.pct}% sem correção`, `${entry.clean} de ${entry.checked} falas`, `${entry.title} · ${shortDate(entry.startedAt)} ${new Date(entry.startedAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`]);
     chart.append(hit);
   });
-  const last = points.at(-1);
-  chart.append(svg("text", { x: last.x + 10, y: last.y + 4, class: "viz-value" }, `${perSession.at(-1).pct}%`));
-  chart.append(svg("text", { x: frame.left, y: frame.height - 10, class: "viz-axis" }, shortDate(perSession[0].startedAt)));
-  if (points.length > 1) chart.append(svg("text", { x: last.x, y: frame.height - 10, "text-anchor": "end", class: "viz-axis" }, shortDate(perSession.at(-1).startedAt)));
+  // The end label sits above its point, or below when the average line would run through it.
+  const above = last.y - 10;
+  const labelY = averageY !== null && Math.abs(above - 4 - averageY) < 10 ? last.y + 20 : above;
+  chart.append(svg("text", { x: last.x, y: labelY, "text-anchor": points.length > 1 ? "end" : "middle", class: "viz-value" }, `${perSession.at(-1).pct}%`));
+  chart.append(svg("text", { x: points[0].x, y: frame.height - 10, "text-anchor": points.length > 1 ? "start" : "middle", class: "viz-axis" }, when(perSession[0])));
+  if (points.length > 1) chart.append(svg("text", { x: last.x, y: frame.height - 10, "text-anchor": "end", class: "viz-axis" }, when(perSession.at(-1))));
   figure.append(chart);
   return figure;
 }
